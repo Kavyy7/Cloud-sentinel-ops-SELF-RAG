@@ -1,10 +1,8 @@
-Based on the CloudOps Sentinel project by its original author, modified by Kavya Bhalla (Gemini migration).
+# CloudOps Sentinel: Enterprise Incident Response Self-RAG Copilot
 
-# CloudOps Sentinel — Enterprise Incident Response Self-RAG Copilot
+A **Self-RAG** copilot for cloud operations and incident response. It searches private runbooks in Pinecone first, grades the retrieved evidence, rewrites weak queries, and uses internet search only when the private knowledge base is not enough.
 
-A production-style **Self-RAG** demo for cloud operations and incident response. It searches private operational knowledge in Pinecone first, self-grades the retrieved evidence, corrects weak retrieval/generation, and uses **internet search only when the private knowledge base is insufficient**.
-
-The project also demonstrates **LangGraph SQLite persistence memory** so follow-up questions can reuse the same incident context through a stable `thread_id`.
+> Based on the CloudOps Sentinel project by its original author, modified by Kavya Bhalla (migrated from OpenAI to Google Gemini).
 
 ## Architecture
 
@@ -25,35 +23,34 @@ Relevant             Weak / Missing
    ↓                      ↓
 Generate              Rewrite Query
    ↓                      ↓
-IsSUP              Retry Private KB
+Check Support      Retry Private KB
    ↓                      ↓
 Revise if needed   Internet Search Fallback
    ↓                      ↓
-IsUSE              Grade Web Evidence
+Check Usefulness   Grade Web Evidence
    ↓                      ↓
-Final Answer ← Generate → IsSUP → IsUSE
+Final Answer ← Generate ← ─ ┘
         ↓
 SQLite Checkpoint / Memory
 ```
 
 ## Tech stack
 
-- **LangGraph** — Self-RAG workflow, conditional routing, persistent thread state
-- **Google Gemini `gemini-3.5-flash-lite`** — routing, query rewriting, generation, relevance grading, IsSUP and IsUSE
-- **Google Gemini `gemini-embedding-2`** — embeddings for private operational documents
-- **Pinecone** — private runbooks/SOPs/postmortems knowledge base
-- **Tavily** — controlled internet-search fallback
-- **SQLite** — LangGraph persistence memory + simple audit database for the demo
-- **FastAPI** — application/API backend
-- **HTML/CSS/JavaScript** — incident-command-center UI with document upload
-- **Docker** — deployment packaging
+- **LangGraph**: Self-RAG workflow, conditional routing, persistent thread state
+- **Google Gemini** (`gemini-3.5-flash-lite`): routing, query rewriting, generation, grading
+- **Gemini Embeddings** (`gemini-embedding-2`, 1024 dimensions): document and query vectors
+- **Pinecone**: private runbook / SOP / postmortem knowledge base
+- **Tavily**: internet search fallback
+- **SQLite**: LangGraph memory and a simple audit database
+- **FastAPI**: backend, with an HTML/CSS/JavaScript UI
+- **Docker**: deployment packaging
 
 ## Project structure
 
 ```text
-CloudOps-Sentinel-Enterprise-Incident-Response-Self-RAG-Copilot/
 ├── app.py
-├── data_ingestion.py          # ONE file to build the Pinecone KB
+├── data_ingestion.py       # builds the Pinecone knowledge base
+├── test.py                 # checks Gemini key, embeddings and chat
 ├── src/
 │   ├── config.py
 │   ├── db.py
@@ -61,18 +58,12 @@ CloudOps-Sentinel-Enterprise-Incident-Response-Self-RAG-Copilot/
 │   ├── models.py
 │   ├── self_rag.py
 │   └── vectorstore.py
-├── documents/                 # initial private knowledge documents
-│   ├── checkout-api-runbook.md
-│   ├── payments-high-cpu-runbook.md
-│   └── deployment-rollback-sop.md
+├── documents/              # initial knowledge documents
 ├── templates/index.html
-├── static/styles.css
-├── static/app.js
-├── uploads/                   # documents uploaded through the UI
-├── data/                      # SQLite persistence files
+├── static/
+├── Self-Rag-Code/          # original step-by-step notebooks (still use OpenAI)
 ├── requirements.txt
 ├── Dockerfile
-├── docker-compose.yml
 └── .env.example
 ```
 
@@ -80,37 +71,18 @@ CloudOps-Sentinel-Enterprise-Incident-Response-Self-RAG-Copilot/
 
 ```bash
 python -m venv venv
-```
-
-Windows:
-
-```bash
-venv\Scripts\activate
-```
-
-macOS/Linux:
-
-```bash
-source venv/bin/activate
-```
-
-Install dependencies:
-
-```bash
+venv\Scripts\activate        # Windows
+source venv/bin/activate     # macOS/Linux
 pip install -r requirements.txt
 ```
 
-Copy `.env.example` to `.env` and configure:
+Copy `.env.example` to `.env` and fill in your keys:
 
 ```env
-GEMINI_API_KEY=your-gemini-api-key
-PINECONE_API_KEY=your-pinecone-api-key
-TAVILY_API_KEY=your-tavily-api-key
-```
+GEMINI_API_KEY=your_gemini_api_key
+PINECONE_API_KEY=your_pinecone_api_key
+TAVILY_API_KEY=your_tavily_api_key
 
-The defaults are:
-
-```env
 GEMINI_MODEL=gemini-3.5-flash-lite
 EMBEDDING_MODEL=gemini-embedding-2
 EMBEDDING_DIMENSION=1024
@@ -118,138 +90,45 @@ PINECONE_INDEX_NAME=cloudops-sentinel-gemini-self-rag
 PINECONE_NAMESPACE=incident-runbooks
 ```
 
-> Gemini embeddings use 1024 dimensions. The project uses a dedicated Pinecone index because vectors created with different embedding dimensions cannot be mixed.
+Get a Gemini key at https://aistudio.google.com/apikey.
 
-## 2. Build the entire Pinecone knowledge base with ONE command
+> Pinecone index dimensions can't be mixed. If you change the embedding model or dimension, use a new index name and ingest again.
 
-Put your initial PDF/TXT/MD/DOCX documents inside `documents/`, then run:
+## 2. Check the setup
+
+```bash
+python test.py
+```
+
+It should show the key as `set`, an embedding length of `1024`, and a short chat reply. It never prints your key.
+
+## 3. Build the knowledge base
+
+Put your PDF, TXT, MD or DOCX files in `documents/`, then run:
 
 ```bash
 python data_ingestion.py
 ```
 
-That one file performs the complete ingestion pipeline:
+This creates or validates the Pinecone index, splits the documents into chunks, embeds them with Gemini and uploads them. Chunk IDs are stable, so running it again updates the vectors instead of duplicating them.
 
-```text
-Read .env
-  ↓
-Create / validate Pinecone index
-  ↓
-Load ./documents
-  ↓
-Split documents into chunks
-  ↓
-Gemini gemini-embedding-2
-  ↓
-Upsert to Pinecone
-  ↓
-Configured namespace is ready
-```
-
-The ingestion uses stable chunk IDs, so rerunning the script updates matching vectors rather than blindly generating a new random ID for every chunk.
-
-## 3. Run the application
-
-Either:
+## 4. Run the app
 
 ```bash
 python app.py
 ```
 
-or:
+Open http://127.0.0.1:8080. Alternatively, `uvicorn app:app --reload` serves on http://127.0.0.1:8000.
 
-```bash
-uvicorn app:app --reload --port 8080
-```
+## Using the app
 
-Open:
+- **Existing knowledge:** ask *"Our checkout API is returning 502 errors after deployment. What should the on-call engineer check first?"* The route should show **Private Runbooks**.
+- **Memory:** follow up with *"What should I check next if that doesn't work?"* The same `thread_id` reuses the earlier incident context.
+- **Upload:** add a PDF, TXT, MD or DOCX in the Runbook Vault, then ask something only that document answers.
+- **Internet fallback:** ask about something no runbook covers. After grading and rewriting, the copilot switches to **Internet Search**.
 
-```text
-http://127.0.0.1:8080
-```
+## Notes
 
-## Add new documents from the UI
-
-The left-side **Runbook Vault** accepts:
-
-- PDF
-- TXT
-- Markdown
-- DOCX
-
-When you click **Add to knowledge base**, the backend uses the exact same ingestion layer and Gemini embedding model as `data_ingestion.py`.
-
-```text
-New UI Document
-      ↓
-FastAPI /api/upload
-      ↓
-Document Loader + Chunking
-      ↓
-Gemini Embeddings
-      ↓
-EXISTING Pinecone Index
-      ↓
-EXISTING Namespace
-```
-
-So you can prepare the initial knowledge base before recording, then upload another runbook live and immediately ask questions against the expanded knowledge base.
-
-## LangGraph SQLite persistence memory
-
-Every browser incident session has a persistent `thread_id`. The LangGraph workflow is compiled with a SQLite checkpointer and stores checkpoints in:
-
-```text
-data/langgraph_memory.sqlite
-```
-
-Example video demo:
-
-**Question 1**
-
-> Our checkout API is returning 502 errors after deployment. What should I check first?
-
-**Question 2**
-
-> What should I check next if that doesn't work?
-
-For the second message, the `contextualize` node uses the persisted incident context and converts the follow-up into a standalone operational question before continuing through Self-RAG.
-
-SQLite is intentionally used for the local demonstration. In a production implementation, you can explain that this persistence layer can be replaced with PostgreSQL or another production-grade LangGraph checkpointer/database.
-
-## Recommended YouTube flow
-
-### Demo A — Existing Pinecone knowledge
-
-Ask:
-
-> Our checkout API is returning 502 errors after deployment. What should the on-call engineer check first?
-
-Expected route: **Private Runbooks**.
-
-### Demo B — Persistent memory
-
-Immediately ask:
-
-> What should I check next if that does not work?
-
-The same `thread_id` should reuse the previous incident context.
-
-### Demo C — Upload new operational knowledge
-
-Upload a new PDF/MD/DOCX from the UI. The status will show how many chunks were added to the existing namespace. Then ask a question whose answer exists only in the newly uploaded document.
-
-### Demo D — Internet-search fallback
-
-Ask about a technical issue that is not covered by any private runbook. Self-RAG first tries the private KB, grades the evidence, rewrites if necessary, and then transitions to **Internet Search** when internal evidence remains insufficient.
-
-## Important configuration rule
-
-The application and ingestion script both import `src/vectorstore.py`. That means they always use the same:
-
-- Gemini embedding model
-- embedding dimension
-- Pinecone index
-- Pinecone namespace
-
-This prevents a common RAG mistake where offline ingestion and runtime retrieval use different embeddings or different namespaces.
+- The free Gemini tier is rate-limited, and each question makes several model calls. If you see 429 errors, wait a minute and try again.
+- On the free tier, Google may use your content to improve its products. Use sample or non-sensitive documents.
+- `.env`, `data/` and `uploads/` are git-ignored. Never commit your keys.
